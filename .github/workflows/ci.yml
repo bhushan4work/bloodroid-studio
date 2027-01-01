@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Build and test (Linux x86-64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.x
+          cache: npm
+
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-18 llvm-18 time
+
+      - name: Cache Blood toolchain
+        id: blood-cache
+        uses: actions/cache@v4
+        with:
+          path: .tools/blood
+          key: blood-toolchain-${{ hashFiles('build.sh') }}
+
+      - name: Cache native build outputs
+        id: build-cache
+        uses: actions/cache@v4
+        with:
+          path: build
+          key: native-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('build.sh', 'packaging/native.list', 'perf/native.sh', 'perf/*.awk', 'perf/builtins.ll', 'native/**/*.blood', 'guest/**/*.blood') }}
+          restore-keys: |
+            native-build-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Build native workers
+        if: steps.build-cache.outputs.cache-hit != 'true'
+        run: sh build.sh
+
+      - name: Run test suite
+        run: npm test
